@@ -57,8 +57,78 @@
   color-scheme: light;
 }
 
+.renovate-root {
+  --bp-line: oklch(0.72 0.02 248 / 0.28);
+  --bp-font-mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
+}
+
+/* Blueprint grid — the drafting-sheet signature. */
+.rv-grid {
+  background-image:
+    linear-gradient(var(--bp-line) 1px, transparent 1px),
+    linear-gradient(90deg, var(--bp-line) 1px, transparent 1px);
+  background-size: 26px 26px;
+  background-position: center;
+}
+.rv-grid-fade {
+  -webkit-mask-image: radial-gradient(120% 90% at 30% 20%, #000 35%, transparent 78%);
+  mask-image: radial-gradient(120% 90% at 30% 20%, #000 35%, transparent 78%);
+}
+
+.rv-mono {
+  font-family: var(--bp-font-mono);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  font-size: 0.6875rem;
+}
+.rv-display {
+  font-weight: 820;
+  letter-spacing: -0.035em;
+  line-height: 0.94;
+}
+
+/* Registration/crop marks on the intake sheet. */
+.rv-sheet {
+  position: relative;
+}
+.rv-sheet::before,
+.rv-sheet::after {
+  content: "";
+  position: absolute;
+  width: 15px;
+  height: 15px;
+  pointer-events: none;
+}
+.rv-sheet::before {
+  top: -1px;
+  left: -1px;
+  border-top: 2px solid var(--primary);
+  border-left: 2px solid var(--primary);
+  border-top-left-radius: 2px;
+}
+.rv-sheet::after {
+  right: -1px;
+  bottom: -1px;
+  border-right: 2px solid var(--primary);
+  border-bottom: 2px solid var(--primary);
+  border-bottom-right-radius: 2px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .rv-rise {
+    animation: rv-rise 0.5s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+}
+@keyframes rv-rise {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
 .renovate-root.dark {
   color-scheme: dark;
+  --bp-line: oklch(0.5 0.01 248 / 0.22);
   --background: oklch(0.2036 0.0029 247.97);
   --foreground: oklch(0.977 0.0007 247.83);
   --accent: oklch(0.3095 0.0055 248.01);

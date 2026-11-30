@@ -1,13 +1,17 @@
 import { type NextRequest, NextResponse } from 'next/server'
 import { PHOTO_KIND_VALUES, type PhotoKind } from '@/lib/photo-kind'
-import {
-  runRenovation,
-  type RenovationImage,
-  type RenovationInput,
-} from '@/lib/renovate-agent'
+import { type RenovationImage, type RenovationInput, runRenovation } from '@/lib/renovate-agent'
+import { providerLabel, resolveProvider } from '@/lib/renovate-llm'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 120
+
+export function GET(): NextResponse {
+  const provider = resolveProvider()
+  return NextResponse.json(
+    provider ? { mode: 'live', provider, label: providerLabel(provider) } : { mode: 'demo' },
+  )
+}
 
 function parseImages(raw: unknown): RenovationImage[] | undefined {
   if (!Array.isArray(raw)) return undefined
