@@ -5,6 +5,7 @@ import { Editor, type SceneGraph } from '@pascal-app/editor'
 import { useCallback, useMemo, useState } from 'react'
 import { EDITOR_SIDEBAR_TABS } from '@/components/editor-sidebar-tabs'
 import type { ChangeKind, RenovationChange, RenovationResult } from '@/lib/renovate-agent'
+import { type CostEstimate, estimateCost, formatMoney } from '@/lib/renovate-cost'
 import { applyPlanToScene, type MutableGraph } from '@/lib/renovate-scene'
 
 const CHANGE_ICONS: Record<ChangeKind, string> = {
@@ -25,10 +26,7 @@ function asMutableGraph(graph: SceneGraph): MutableGraph {
   return graph as unknown as MutableGraph
 }
 
-function buildEffectiveAfter(
-  result: RenovationResult,
-  dismissedChanges: Set<string>,
-): SceneGraph {
+function buildEffectiveAfter(result: RenovationResult, dismissedChanges: Set<string>): SceneGraph {
   const accepted = result.changes.filter((c) => !dismissedChanges.has(c.id))
 
   if (accepted.length === 0) return result.before
@@ -39,7 +37,10 @@ function buildEffectiveAfter(
     changes: accepted.map((c) => ({
       kind: c.kind,
       title: c.title,
-      description: c.description.replace(/\s*\(no matching scene target; left as proposal note\)$/, ''),
+      description: c.description.replace(
+        /\s*\(no matching scene target; left as proposal note\)$/,
+        '',
+      ),
       ...(c.target ? { target: c.target } : {}),
     })),
   })
@@ -51,10 +52,7 @@ export function ResultViewer({ result, onReset }: Props) {
   const [view, setView] = useState<'after' | 'before'>('after')
   const [dismissedChanges, setDismissedChanges] = useState<Set<string>>(new Set())
 
-  const dismissedKey = useMemo(
-    () => [...dismissedChanges].sort().join(','),
-    [dismissedChanges],
-  )
+  const dismissedKey = useMemo(() => [...dismissedChanges].sort().join(','), [dismissedChanges])
 
   const effectiveAfter = useMemo(
     () => buildEffectiveAfter(result, dismissedChanges),
@@ -64,6 +62,16 @@ export function ResultViewer({ result, onReset }: Props) {
   const graph: SceneGraph = view === 'after' ? effectiveAfter : result.before
   const visibleChanges = result.changes.filter((c) => !dismissedChanges.has(c.id))
   const acceptedCount = visibleChanges.length
+
+  const cost = useMemo(
+    () => estimateCost(result.before, visibleChanges),
+    [result.before, visibleChanges],
+  )
+  const costByChange = useMemo(() => {
+    const map = new Map<string, number>()
+    for (const line of cost.lines) map.set(line.changeId, line.amount)
+    return map
+  }, [cost])
 
   const handleLoad = useCallback(async () => graph, [graph])
 
@@ -164,6 +172,7 @@ export function ResultViewer({ result, onReset }: Props) {
               return (
                 <li key={c.id}>
                   <ChangeCard
+                    amount={dismissed ? undefined : costByChange.get(c.id)}
                     change={c}
                     dismissed={dismissed}
                     onDismiss={() => dismissChange(c.id)}
@@ -174,6 +183,8 @@ export function ResultViewer({ result, onReset }: Props) {
             })}
           </ul>
         </div>
+
+        <CostSummary cost={cost} />
 
         <div className="border-t border-border/60 px-5 py-3">
           <button
@@ -200,12 +211,57 @@ export function ResultViewer({ result, onReset }: Props) {
   )
 }
 
+function CostSummary({ cost }: { cost: CostEstimate }) {
+  const hasLines = cost.lines.length > 0
+  return (
+    <div className="border-t border-border/60 px-5 py-3">
+      <div className="mb-2 flex items-center gap-1.5">
+        <Icon className="size-3.5 text-primary" icon="tabler:receipt-2" />
+        <h3 className="font-medium text-xs uppercase tracking-wide text-muted-foreground">
+          Estimated cost
+        </h3>
+      </div>
+      {hasLines ? (
+        <ul className="space-y-1">
+          {cost.lines.map((line) => (
+            <li
+              className="flex items-baseline justify-between gap-3 text-[11px]"
+              key={line.changeId}
+            >
+              <span className="min-w-0 truncate text-muted-foreground">
+                {line.label}
+                {line.detail && <span className="text-muted-foreground/60"> · {line.detail}</span>}
+              </span>
+              <span className="shrink-0 font-mono tabular-nums">
+                {line.amount > 0 ? formatMoney(line.amount) : '—'}
+              </span>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="text-[11px] text-muted-foreground">No changes selected.</p>
+      )}
+      <div className="mt-2 flex items-baseline justify-between border-border/60 border-t pt-2">
+        <span className="font-medium text-xs">Total</span>
+        <span className="font-mono font-semibold text-sm tabular-nums">
+          {formatMoney(cost.total)}
+        </span>
+      </div>
+      <p className="mt-1.5 text-[10px] text-muted-foreground/70 leading-relaxed">
+        Rough order-of-magnitude estimate from standard unit rates. Not a contractor quote.
+      </p>
+    </div>
+  )
+}
+
 function ChangeCard({
+  amount,
   change,
   dismissed,
   onDismiss,
   onRestore,
 }: {
+  amount?: number
   change: RenovationChange
   dismissed: boolean
   onDismiss: () => void
@@ -225,7 +281,14 @@ function ChangeCard({
           <Icon className="size-3.5" icon={icon} />
         </span>
         <div className="min-w-0 flex-1">
-          <p className="truncate font-medium text-xs">{change.title}</p>
+          <div className="flex items-baseline justify-between gap-2">
+            <p className="truncate font-medium text-xs">{change.title}</p>
+            {amount !== undefined && amount > 0 && (
+              <span className="shrink-0 font-mono text-[10px] text-muted-foreground tabular-nums">
+                {formatMoney(amount)}
+              </span>
+            )}
+          </div>
           <p className="mt-0.5 text-muted-foreground text-[11px] leading-relaxed">
             {change.description}
           </p>
