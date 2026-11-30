@@ -401,7 +401,7 @@ async function analyzeFloorplanLive(
   const text = await completeVision(provider, {
     prompt: FLOORPLAN_PROMPT,
     images: image.startsWith('data:') ? [{ dataUrl: image }] : [],
-    maxTokens: 2048,
+    maxTokens: 4096,
   })
   const parsed = extractJson(text) as FloorplanAnalysis
   if (!parsed.walls) throw new Error('floorplan analysis returned no walls')
@@ -470,8 +470,20 @@ async function proposeRenovationLive(
 
 function extractJson(text: string): unknown {
   const fence = /```(?:json)?\s*([\s\S]*?)```/.exec(text)
-  const raw = (fence?.[1] ? fence[1] : text).trim()
-  return JSON.parse(raw)
+  let raw = (fence?.[1] ? fence[1] : text).trim()
+  // Tolerate an unterminated fence (model hit the token cap mid-JSON).
+  raw = raw
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/```\s*$/, '')
+    .trim()
+  try {
+    return JSON.parse(raw)
+  } catch (err) {
+    const first = raw.indexOf('{')
+    const last = raw.lastIndexOf('}')
+    if (first >= 0 && last > first) return JSON.parse(raw.slice(first, last + 1))
+    throw err
+  }
 }
 
 function normalizeInput(input: RenovationInput): {
