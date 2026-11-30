@@ -6,6 +6,7 @@ import { useCallback, useMemo, useState } from 'react'
 import { EDITOR_SIDEBAR_TABS } from '@/components/editor-sidebar-tabs'
 import type { ChangeKind, RenovationChange, RenovationResult } from '@/lib/renovate-agent'
 import { type CostEstimate, estimateCost, formatMoney } from '@/lib/renovate-cost'
+import { buildWorkOrderHtml, exportSceneJson } from '@/lib/renovate-export'
 import { applyPlanToScene, type MutableGraph } from '@/lib/renovate-scene'
 
 const CHANGE_ICONS: Record<ChangeKind, string> = {
@@ -93,6 +94,33 @@ export function ResultViewer({ result, onReset }: Props) {
     setDismissedChanges(new Set())
     setView('after')
   }, [])
+
+  const committed = useMemo(
+    (): RenovationResult => ({
+      ...result,
+      after: effectiveAfter as unknown as RenovationResult['after'],
+      changes: visibleChanges,
+    }),
+    [result, effectiveAfter, visibleChanges],
+  )
+
+  const downloadJson = useCallback(() => {
+    const blob = new Blob([exportSceneJson(committed)], { type: 'application/json' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `renovation-${Date.now()}.json`
+    a.click()
+    URL.revokeObjectURL(url)
+  }, [committed])
+
+  const openWorkOrder = useCallback(() => {
+    const html = buildWorkOrderHtml(committed, visibleChanges, cost)
+    const blob = new Blob([html], { type: 'text/html' })
+    const url = URL.createObjectURL(blob)
+    window.open(url, '_blank')
+    setTimeout(() => URL.revokeObjectURL(url), 60_000)
+  }, [committed, visibleChanges, cost])
 
   return (
     <div className="relative h-screen w-screen">
@@ -186,7 +214,26 @@ export function ResultViewer({ result, onReset }: Props) {
 
         <CostSummary cost={cost} />
 
-        <div className="border-t border-border/60 px-5 py-3">
+        <div className="space-y-2 border-border/60 border-t px-5 py-3">
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              className="flex items-center justify-center gap-1.5 rounded-md border border-border/60 px-3 py-2 font-medium text-xs transition hover:bg-accent/40 disabled:cursor-not-allowed disabled:opacity-50"
+              disabled={acceptedCount === 0}
+              onClick={openWorkOrder}
+              type="button"
+            >
+              <Icon className="size-3.5" icon="tabler:file-text" />
+              Work order
+            </button>
+            <button
+              className="flex items-center justify-center gap-1.5 rounded-md border border-border/60 px-3 py-2 font-medium text-xs transition hover:bg-accent/40"
+              onClick={downloadJson}
+              type="button"
+            >
+              <Icon className="size-3.5" icon="tabler:download" />
+              Scene JSON
+            </button>
+          </div>
           <button
             className="w-full rounded-md bg-primary px-4 py-2 font-medium text-primary-foreground text-sm transition hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50"
             disabled={dismissedChanges.size === 0}
