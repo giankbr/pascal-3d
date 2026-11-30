@@ -72,6 +72,7 @@ const WALL_THICKNESS = 0.1
 const EPS = 0.2
 
 const RESTYLE_ZONE_COLORS = ['#f5f0e8', '#e8dcc8', '#d4c4a8', '#c4b59a', '#b8a88a']
+const RESTYLE_WALL_MATERIAL = 'library:concrete-plaster'
 
 export function cloneGraph(graph: MutableGraph): MutableGraph {
   return JSON.parse(JSON.stringify(graph))
@@ -561,10 +562,17 @@ function applyRelabelZone(graph: MutableGraph, change: PlanChangeInput): boolean
 
 function applyRestyle(graph: MutableGraph): boolean {
   const zones = listZones(graph)
-  if (zones.length === 0) return false
+  const walls = listWalls(graph)
+  if (zones.length === 0 && walls.length === 0) return false
   zones.forEach((zone, i) => {
     zone.color = RESTYLE_ZONE_COLORS[i % RESTYLE_ZONE_COLORS.length] ?? '#e8dcc8'
   })
+  for (const wall of walls) {
+    ;(wall as WallNode & { slots?: Record<string, string> }).slots = {
+      interior: RESTYLE_WALL_MATERIAL,
+      exterior: RESTYLE_WALL_MATERIAL,
+    }
+  }
   return true
 }
 
