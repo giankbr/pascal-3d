@@ -125,11 +125,7 @@ function wallMidpoint(wall: WallNode): [number, number] {
   return [(wall.start[0] + wall.end[0]) / 2, (wall.start[1] + wall.end[1]) / 2]
 }
 
-function distPointToSegment(
-  p: [number, number],
-  a: [number, number],
-  b: [number, number],
-): number {
+function distPointToSegment(p: [number, number], a: [number, number], b: [number, number]): number {
   const [px, pz] = p
   const [ax, az] = a
   const [bx, bz] = b
@@ -162,7 +158,10 @@ function sceneBounds(walls: WallNode[]): {
   return { minX, maxX, minZ, maxZ }
 }
 
-function isPerimeterWall(wall: WallNode, bounds: NonNullable<ReturnType<typeof sceneBounds>>): boolean {
+function isPerimeterWall(
+  wall: WallNode,
+  bounds: NonNullable<ReturnType<typeof sceneBounds>>,
+): boolean {
   const onEdge = (x: number, z: number) =>
     Math.abs(x - bounds.minX) < EPS ||
     Math.abs(x - bounds.maxX) < EPS ||
@@ -209,7 +208,10 @@ function meanDistToZones(wall: WallNode, zones: ZoneNode[]): number {
 }
 
 function normalizeLabel(s: string): string {
-  return s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
+  return s
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim()
 }
 
 function textMentions(text: string, label: string): boolean {
@@ -221,7 +223,11 @@ function textMentions(text: string, label: string): boolean {
   return tokens.length > 0 && tokens.every((tok) => t.includes(tok))
 }
 
-function findZonesByNames(zones: ZoneNode[], names: string[] | undefined, text: string): ZoneNode[] {
+function findZonesByNames(
+  zones: ZoneNode[],
+  names: string[] | undefined,
+  text: string,
+): ZoneNode[] {
   if (names && names.length > 0) {
     const found = names
       .map((name) => zones.find((z) => normalizeLabel(z.name) === normalizeLabel(name)))
@@ -240,18 +246,20 @@ function pickInteriorWall(
   graph: MutableGraph,
   change: PlanChangeInput,
   usedWallIds: Set<string>,
+  protectedWallIds?: Set<string>,
 ): WallNode | undefined {
   const walls = listWalls(graph)
   const zones = listZones(graph)
   const bounds = sceneBounds(walls)
   const text = `${change.title} ${change.description}`
+  const blocked = (id: string) => usedWallIds.has(id) || protectedWallIds?.has(id) === true
 
   const byId = findWallById(walls, change.target?.wallId)
-  if (byId && !usedWallIds.has(byId.id)) return byId
+  if (byId && !blocked(byId.id)) return byId
 
   const mentionedZones = findZonesByNames(zones, change.target?.zoneNames, text)
   const interior = walls
-    .filter((w) => !usedWallIds.has(w.id))
+    .filter((w) => !blocked(w.id))
     .filter((w) => (bounds ? !isPerimeterWall(w, bounds) : true))
     .sort((a, b) => wallLength(a) - wallLength(b))
 
@@ -312,12 +320,7 @@ function polygonBounds(polygons: number[][][]): [number, number][] {
   ]
 }
 
-function mergeZones(
-  graph: MutableGraph,
-  keep: ZoneNode,
-  drop: ZoneNode[],
-  newName?: string,
-): void {
+function mergeZones(graph: MutableGraph, keep: ZoneNode, drop: ZoneNode[], newName?: string): void {
   const polys = [keep.polygon, ...drop.map((z) => z.polygon)]
   keep.polygon = polygonBounds(polys)
   if (newName) keep.name = newName
@@ -342,8 +345,9 @@ function applyRemoveWall(
   graph: MutableGraph,
   change: PlanChangeInput,
   usedWallIds: Set<string>,
+  protectedWallIds?: Set<string>,
 ): boolean {
-  const wall = pickInteriorWall(graph, change, usedWallIds)
+  const wall = pickInteriorWall(graph, change, usedWallIds, protectedWallIds)
   if (!wall) return false
 
   const zones = listZones(graph)
@@ -594,7 +598,9 @@ function applyMoveItem(graph: MutableGraph, change: PlanChangeInput): boolean {
   const candidates = Object.values(graph.nodes).filter(
     (n) => n?.type === 'door' || n?.type === 'window' || n?.type === 'item',
   )
-  const hit = candidates.find((n) => textMentions(text, n.id) || textMentions(text, (n as { name?: string }).name ?? ''))
+  const hit = candidates.find(
+    (n) => textMentions(text, n.id) || textMentions(text, (n as { name?: string }).name ?? ''),
+  )
   if (hit) {
     removeNodeCascade(graph, hit.id as string)
     return true
@@ -616,9 +622,27 @@ function applyMoveItem(graph: MutableGraph, change: PlanChangeInput): boolean {
  * Apply a renovation plan onto a cloned scene graph.
  * Mutates structural nodes (walls, zones, openings) so live mode produces a visible before/after.
  */
+export interface WallStructure {
+  id: string
+  length: number
+  perimeter: boolean
+}
+
+/** List walls with a perimeter (load-bearing) flag for the structure panel. */
+export function getWallStructure(graph: MutableGraph): WallStructure[] {
+  const walls = listWalls(graph)
+  const bounds = sceneBounds(walls)
+  return walls.map((w) => ({
+    id: w.id,
+    length: wallLength(w),
+    perimeter: bounds ? isPerimeterWall(w, bounds) : false,
+  }))
+}
+
 export function applyPlanToScene(
   before: MutableGraph,
   plan: LiveRenovationPlan,
+  protectedWallIds?: Set<string>,
 ): { after: MutableGraph; changes: SceneRenovationChange[] } {
   const after = cloneGraph(before)
   const changes: SceneRenovationChange[] = plan.changes.map((c, i) => ({
@@ -635,7 +659,7 @@ export function applyPlanToScene(
     let applied = false
     switch (change.kind) {
       case 'remove-wall':
-        applied = applyRemoveWall(after, change, usedWallIds)
+        applied = applyRemoveWall(after, change, usedWallIds, protectedWallIds)
         break
       case 'add-wall':
         applied = applyAddWall(after, change)

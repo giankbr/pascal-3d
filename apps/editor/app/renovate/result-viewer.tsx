@@ -7,7 +7,12 @@ import { EDITOR_SIDEBAR_TABS } from '@/components/editor-sidebar-tabs'
 import type { ChangeKind, RenovationChange, RenovationResult } from '@/lib/renovate-agent'
 import { type CostEstimate, estimateCost, formatMoney } from '@/lib/renovate-cost'
 import { buildWorkOrderHtml, exportSceneJson } from '@/lib/renovate-export'
-import { applyPlanToScene, type MutableGraph } from '@/lib/renovate-scene'
+import {
+  applyPlanToScene,
+  getWallStructure,
+  type MutableGraph,
+  type WallStructure,
+} from '@/lib/renovate-scene'
 
 const CHANGE_ICONS: Record<ChangeKind, string> = {
   'remove-wall': 'tabler:wall-off',
@@ -27,24 +32,30 @@ function asMutableGraph(graph: SceneGraph): MutableGraph {
   return graph as unknown as MutableGraph
 }
 
-function buildEffectiveAfter(result: RenovationResult, dismissedChanges: Set<string>): SceneGraph {
+function buildEffectiveAfter(
+  result: RenovationResult,
+  dismissedChanges: Set<string>,
+  protectedWalls: Set<string>,
+): SceneGraph {
   const accepted = result.changes.filter((c) => !dismissedChanges.has(c.id))
-
   if (accepted.length === 0) return result.before
-  if (accepted.length === result.changes.length) return result.after
 
-  const { after } = applyPlanToScene(asMutableGraph(result.before), {
-    summary: result.summary,
-    changes: accepted.map((c) => ({
-      kind: c.kind,
-      title: c.title,
-      description: c.description.replace(
-        /\s*\(no matching scene target; left as proposal note\)$/,
-        '',
-      ),
-      ...(c.target ? { target: c.target } : {}),
-    })),
-  })
+  const { after } = applyPlanToScene(
+    asMutableGraph(result.before),
+    {
+      summary: result.summary,
+      changes: accepted.map((c) => ({
+        kind: c.kind,
+        title: c.title,
+        description: c.description.replace(
+          /\s*\(no matching scene target; left as proposal note\)$/,
+          '',
+        ),
+        ...(c.target ? { target: c.target } : {}),
+      })),
+    },
+    protectedWalls,
+  )
 
   return after as unknown as SceneGraph
 }
@@ -61,17 +72,39 @@ export function ResultViewer({ result: incoming, onReset }: Props) {
   const [view, setView] = useState<'after' | 'before'>('after')
   const [dismissedChanges, setDismissedChanges] = useState<Set<string>>(new Set())
 
+  const wallStructure = useMemo<WallStructure[]>(
+    () => getWallStructure(result.before as unknown as MutableGraph),
+    [result.before],
+  )
+  const [protectedWalls, setProtectedWalls] = useState<Set<string>>(
+    () => new Set(wallStructure.filter((w) => w.perimeter).map((w) => w.id)),
+  )
+
   useEffect(() => {
     setDismissedChanges(new Set())
+    setProtectedWalls(new Set(wallStructure.filter((w) => w.perimeter).map((w) => w.id)))
     setView('after')
-  }, [variantIdx])
+  }, [variantIdx, wallStructure])
 
-  const dismissedKey = useMemo(() => [...dismissedChanges].sort().join(','), [dismissedChanges])
+  const dismissedKey = useMemo(
+    () => `${[...dismissedChanges].sort().join(',')}|${[...protectedWalls].sort().join(',')}`,
+    [dismissedChanges, protectedWalls],
+  )
 
   const effectiveAfter = useMemo(
-    () => buildEffectiveAfter(result, dismissedChanges),
-    [result, dismissedChanges],
+    () => buildEffectiveAfter(result, dismissedChanges, protectedWalls),
+    [result, dismissedChanges, protectedWalls],
   )
+
+  const toggleWall = useCallback((id: string) => {
+    setProtectedWalls((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+    setView('after')
+  }, [])
 
   const graph: SceneGraph = view === 'after' ? effectiveAfter : result.before
   const visibleChanges = result.changes.filter((c) => !dismissedChanges.has(c.id))
@@ -249,6 +282,12 @@ export function ResultViewer({ result: incoming, onReset }: Props) {
               )
             })}
           </ul>
+
+          <StructurePanel
+            onToggle={toggleWall}
+            protectedWalls={protectedWalls}
+            walls={wallStructure}
+          />
         </div>
 
         <CostSummary cost={cost} />
@@ -303,6 +342,73 @@ export function ResultViewer({ result: incoming, onReset }: Props) {
           sidebarTabs={EDITOR_SIDEBAR_TABS}
         />
       </div>
+    </div>
+  )
+}
+
+function StructurePanel({
+  walls,
+  protectedWalls,
+  onToggle,
+}: {
+  walls: WallStructure[]
+  protectedWalls: Set<string>
+  onToggle: (id: string) => void
+}) {
+  if (walls.length === 0) return null
+  const sorted = [...walls].sort(
+    (a, b) => Number(b.perimeter) - Number(a.perimeter) || b.length - a.length,
+  )
+  const lockedCount = walls.filter((w) => protectedWalls.has(w.id)).length
+
+  return (
+    <div className="mt-5 border-border/60 border-t pt-4">
+      <div className="mb-1 flex items-center gap-1.5">
+        <Icon className="size-3.5 text-primary" icon="tabler:shield-lock" />
+        <h3 className="font-medium text-xs uppercase tracking-wide text-muted-foreground">
+          Structure
+        </h3>
+      </div>
+      <p className="mb-2.5 text-[11px] text-muted-foreground/70 leading-relaxed">
+        Locked walls are never removed, whatever the plan proposes. {lockedCount} of {walls.length}{' '}
+        locked.
+      </p>
+      <ul className="space-y-1">
+        {sorted.map((wall) => {
+          const locked = protectedWalls.has(wall.id)
+          return (
+            <li
+              className="flex items-center justify-between gap-2 rounded-md px-2 py-1 text-[11px] hover:bg-accent/40"
+              key={wall.id}
+            >
+              <span className="flex min-w-0 items-center gap-1.5">
+                <span className="truncate font-mono text-muted-foreground">{wall.id}</span>
+                <span className="shrink-0 text-muted-foreground/60">
+                  {wall.length.toFixed(1)} m
+                </span>
+                {wall.perimeter && (
+                  <span className="shrink-0 rounded bg-amber-500/15 px-1 py-px font-medium text-[9px] text-amber-600">
+                    load-bearing
+                  </span>
+                )}
+              </span>
+              <button
+                aria-label={locked ? 'Unlock wall' : 'Lock wall'}
+                aria-pressed={locked}
+                className={`flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 font-medium transition ${
+                  locked
+                    ? 'text-primary hover:bg-primary/10'
+                    : 'text-muted-foreground hover:text-foreground'
+                }`}
+                onClick={() => onToggle(wall.id)}
+                type="button"
+              >
+                <Icon className="size-3.5" icon={locked ? 'tabler:lock' : 'tabler:lock-open'} />
+              </button>
+            </li>
+          )
+        })}
+      </ul>
     </div>
   )
 }
