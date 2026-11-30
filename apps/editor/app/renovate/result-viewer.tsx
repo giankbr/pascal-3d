@@ -122,6 +122,14 @@ export function ResultViewer({ result, onReset }: Props) {
     setTimeout(() => URL.revokeObjectURL(url), 60_000)
   }, [committed, visibleChanges, cost])
 
+  const acceptPlan = useCallback(() => {
+    try {
+      // Contract key the home editor (projectId "local-editor", no onLoad) reads.
+      localStorage.setItem('pascal-editor-scene', JSON.stringify(effectiveAfter))
+    } catch {}
+    window.location.href = '/'
+  }, [effectiveAfter])
+
   return (
     <div className="relative h-screen w-screen">
       <div className="pointer-events-none absolute top-3 left-1/2 z-40 flex -translate-x-1/2 items-center gap-2">
@@ -235,13 +243,23 @@ export function ResultViewer({ result, onReset }: Props) {
             </button>
           </div>
           <button
-            className="w-full rounded-md bg-primary px-4 py-2 font-medium text-primary-foreground text-sm transition hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50"
-            disabled={dismissedChanges.size === 0}
-            onClick={restoreAll}
+            className="flex w-full items-center justify-center gap-1.5 rounded-md bg-primary px-4 py-2 font-medium text-primary-foreground text-sm transition hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50"
+            disabled={acceptedCount === 0}
+            onClick={acceptPlan}
             type="button"
           >
-            Restore all ({result.changes.length})
+            <Icon className="size-4" icon="tabler:check" />
+            Accept &amp; edit in full editor
           </button>
+          {dismissedChanges.size > 0 && (
+            <button
+              className="w-full rounded-md px-4 py-1.5 font-medium text-muted-foreground text-xs transition hover:text-foreground"
+              onClick={restoreAll}
+              type="button"
+            >
+              Restore all {result.changes.length} changes
+            </button>
+          )}
         </div>
       </aside>
 
