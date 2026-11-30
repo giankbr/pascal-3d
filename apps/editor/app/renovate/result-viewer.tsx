@@ -2,7 +2,7 @@
 
 import { Icon } from '@iconify/react'
 import { Editor, type SceneGraph } from '@pascal-app/editor'
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { EDITOR_SIDEBAR_TABS } from '@/components/editor-sidebar-tabs'
 import type { ChangeKind, RenovationChange, RenovationResult } from '@/lib/renovate-agent'
 import { type CostEstimate, estimateCost, formatMoney } from '@/lib/renovate-cost'
@@ -49,9 +49,22 @@ function buildEffectiveAfter(result: RenovationResult, dismissedChanges: Set<str
   return after as unknown as SceneGraph
 }
 
-export function ResultViewer({ result, onReset }: Props) {
+export function ResultViewer({ result: incoming, onReset }: Props) {
+  const variants = incoming.variants && incoming.variants.length > 1 ? incoming.variants : null
+  const [variantIdx, setVariantIdx] = useState(() => {
+    if (!variants) return 0
+    const i = variants.findIndex((v) => v.variant === 'moderate')
+    return i >= 0 ? i : 0
+  })
+  const result = variants ? (variants[variantIdx] ?? incoming) : incoming
+
   const [view, setView] = useState<'after' | 'before'>('after')
   const [dismissedChanges, setDismissedChanges] = useState<Set<string>>(new Set())
+
+  useEffect(() => {
+    setDismissedChanges(new Set())
+    setView('after')
+  }, [variantIdx])
 
   const dismissedKey = useMemo(() => [...dismissedChanges].sort().join(','), [dismissedChanges])
 
@@ -183,6 +196,24 @@ export function ResultViewer({ result, onReset }: Props) {
             <Icon className="size-4 text-primary" icon="tabler:wand" />
             <h2 className="font-semibold text-sm">Renovation Proposal</h2>
           </div>
+          {variants && (
+            <div className="mt-3 flex items-center rounded-lg border border-border/60 bg-muted/40 p-0.5 text-[11px]">
+              {variants.map((v, i) => (
+                <button
+                  className={`flex-1 rounded-md px-2 py-1 font-medium transition ${
+                    i === variantIdx
+                      ? 'bg-background text-foreground shadow-sm'
+                      : 'text-muted-foreground hover:text-foreground'
+                  }`}
+                  key={v.variant ?? i}
+                  onClick={() => setVariantIdx(i)}
+                  type="button"
+                >
+                  {v.label ?? `Option ${i + 1}`}
+                </button>
+              ))}
+            </div>
+          )}
           <p className="mt-2 text-muted-foreground text-xs leading-relaxed">{result.summary}</p>
           {result.analysis && (
             <p className="mt-2 rounded-md bg-muted/50 p-2 font-mono text-[10px] leading-relaxed text-muted-foreground">

@@ -18,7 +18,7 @@ import {
   removeNodeCascade,
 } from './renovate-scene'
 
-export type { PlanChangeTarget, PhotoKind }
+export type { PhotoKind, PlanChangeTarget }
 
 export interface RenovationImage {
   dataUrl: string
@@ -49,6 +49,8 @@ export interface RenovationChange {
   target?: PlanChangeTarget
 }
 
+export type VariantKey = 'conservative' | 'moderate' | 'aggressive'
+
 export interface RenovationResult {
   before: SceneGraph
   after: SceneGraph
@@ -57,7 +59,26 @@ export interface RenovationResult {
   mode: 'demo' | 'live'
   provider?: RenovateProvider
   analysis?: string
+  variant?: VariantKey
+  label?: string
+  variants?: RenovationResult[]
 }
+
+const VARIANTS: { key: VariantKey; label: string; directive: string }[] = [
+  {
+    key: 'conservative',
+    label: 'Conservative',
+    directive:
+      'Be conservative: cosmetic and labelling only. Do NOT remove or add walls. Prefer restyle, relabel-zone, and at most one new opening for light.',
+  },
+  { key: 'moderate', label: 'Moderate', directive: '' },
+  {
+    key: 'aggressive',
+    label: 'Aggressive',
+    directive:
+      'Be ambitious: open up the plan. Remove interior partitions, merge rooms into larger open spaces, and add openings for natural light. Keep the exterior perimeter intact.',
+  },
+]
 
 const WALL_HEIGHT = 2.5
 const WALL_THICKNESS = 0.1
@@ -117,6 +138,111 @@ function buildDemoAfter(): { after: MutableGraph; changes: RenovationChange[] } 
   if (suite) (suite as { color: string }).color = '#8b5cf6'
 
   return { after, changes: changes as RenovationChange[] }
+}
+
+function buildDemoVariant(key: VariantKey): {
+  before: MutableGraph
+  after: MutableGraph
+  changes: RenovationChange[]
+  summary: string
+} {
+  if (key === 'moderate') {
+    const before = buildDemoBefore()
+    const { after, changes } = buildDemoAfter()
+    return { before, after, changes, summary: buildDemoSummary(changes) }
+  }
+
+  const before = buildDemoBefore()
+  const plan: { summary: string; changes: Array<Omit<RenovationChange, 'id'>> } =
+    key === 'conservative'
+      ? {
+          summary:
+            'A light-touch refresh: warm finishes throughout, a home office in place of Bedroom 1, and an extra south window for daylight. Footprint and walls untouched.',
+          changes: [
+            {
+              kind: 'relabel-zone',
+              title: 'Bedroom 1 → "Home Office"',
+              description:
+                'Repurpose the smaller bedroom as a home office. No construction needed.',
+              target: { zoneNames: ['Bedroom 1'], newZoneName: 'Home Office' },
+            },
+            {
+              kind: 'add-opening',
+              title: 'Add south window for light',
+              description: 'Punch an extra window on the south wall to brighten the living area.',
+              target: { openingType: 'window' },
+            },
+            {
+              kind: 'restyle',
+              title: 'Apply warm-neutral material palette',
+              description: 'Walls → warm plaster, floors → warm oak tones. A cohesive, calm look.',
+            },
+          ],
+        }
+      : {
+          summary:
+            'An open-plan transformation: Bedroom 1 and the Bath merge into a Master Suite, the Living/Kitchen opens into Bedroom 2 for one great room, plus new daylight and warm finishes.',
+          changes: [
+            {
+              kind: 'remove-wall',
+              title: 'Remove partition: Bedroom 1 ↔ Bath',
+              description: 'Merge Bedroom 1 and the Bath into a single Master Suite.',
+              target: {
+                wallId: 'wall_part_1',
+                zoneNames: ['Bedroom 1', 'Bath'],
+                newZoneName: 'Master Suite',
+                merge: true,
+              },
+            },
+            {
+              kind: 'remove-wall',
+              title: 'Open Living/Kitchen into Bedroom 2',
+              description:
+                'Drop the partition between the living area and Bedroom 2 for one great room.',
+              target: {
+                zoneNames: ['Living / Kitchen', 'Bedroom 2'],
+                newZoneName: 'Great Room',
+                merge: true,
+              },
+            },
+            {
+              kind: 'add-opening',
+              title: 'Add south window for light',
+              description: 'Larger glazing on the south wall floods the open plan with daylight.',
+              target: { openingType: 'window' },
+            },
+            {
+              kind: 'restyle',
+              title: 'Apply warm-neutral material palette',
+              description: 'Walls → warm plaster, floors → natural oak, accents → brushed brass.',
+            },
+          ],
+        }
+
+  const { after, changes } = applyPlanToScene(before, {
+    summary: plan.summary,
+    changes: plan.changes,
+  })
+  return { before, after, changes: changes as RenovationChange[], summary: plan.summary }
+}
+
+function buildDemoVariants(): RenovationResult[] {
+  return VARIANTS.map((v) => {
+    const built = buildDemoVariant(v.key)
+    return {
+      before: toSceneGraph(built.before),
+      after: toSceneGraph(built.after),
+      changes: built.changes,
+      summary: built.summary,
+      mode: 'demo' as const,
+      variant: v.key,
+      label: v.label,
+      analysis:
+        v.key === 'moderate'
+          ? 'Demo mode (no AI provider key). Sample renovation on the built-in two-bedroom template.'
+          : undefined,
+    }
+  })
 }
 
 function buildDemoSummary(changes: RenovationChange[]): string {
@@ -398,17 +524,10 @@ export async function runRenovation(input: RenovationInput): Promise<RenovationR
   const provider = resolveProvider()
 
   if (!provider || (!hasImages && !hasGoals)) {
-    const before = buildDemoBefore()
-    const { after, changes } = buildDemoAfter()
-    return {
-      before: toSceneGraph(before),
-      after: toSceneGraph(after),
-      changes,
-      summary: buildDemoSummary(changes),
-      mode: 'demo',
-      analysis:
-        'Demo mode (no AI provider key, and no photos or goals). Showing a sample renovation on the built-in two-bedroom template: merge Bedroom 1 + Bath into a Master Suite.',
-    }
+    const variants = buildDemoVariants()
+    const moderate = variants.find((v) => v.variant === 'moderate') ?? variants[0]
+    if (!moderate) throw new Error('failed to build demo variants')
+    return { ...moderate, variants }
   }
 
   let floorplanAnalysis: FloorplanAnalysis = { walls: [], rooms: [] }
@@ -429,16 +548,8 @@ export async function runRenovation(input: RenovationInput): Promise<RenovationR
   }
 
   const catalog = sceneCatalog(before)
-  const plan = await proposeRenovationLive(provider, {
-    context: { floorplan: floorplanAnalysis, spacePhotos: spacePhotoAnalysis },
-    reference: normalized.reference,
-    spacePhotos: normalized.spacePhotos,
-    goals: normalized.goals || 'Open up the space, more natural light, modern minimal aesthetic.',
-    sceneWallIds: catalog.wallIds,
-    sceneZoneNames: catalog.zoneNames,
-  })
-
-  const { after, changes } = applyPlanToScene(before, plan)
+  const baseGoals =
+    normalized.goals || 'Open up the space, more natural light, modern minimal aesthetic.'
 
   const parts: string[] = []
   if (floorplanAnalysis.walls.length > 0) {
@@ -455,17 +566,37 @@ export async function runRenovation(input: RenovationInput): Promise<RenovationR
   if (!hasImages && hasGoals) {
     parts.push('goals prompt only (sample flat as base)')
   }
+  const analysis =
+    parts.length > 0
+      ? `Analyzed with ${providerLabel(provider)}: ${parts.join(', ')}.`
+      : `Analyzed with ${providerLabel(provider)} to propose a renovation plan.`
 
-  return {
-    before: toSceneGraph(before),
-    after: toSceneGraph(after),
-    changes: changes as RenovationChange[],
-    summary: plan.summary,
-    mode: 'live',
-    provider,
-    analysis:
-      parts.length > 0
-        ? `Analyzed with ${providerLabel(provider)}: ${parts.join(', ')}.`
-        : `Analyzed with ${providerLabel(provider)} to propose a renovation plan.`,
-  }
+  const variants = await Promise.all(
+    VARIANTS.map(async (v): Promise<RenovationResult> => {
+      const plan = await proposeRenovationLive(provider, {
+        context: { floorplan: floorplanAnalysis, spacePhotos: spacePhotoAnalysis },
+        reference: normalized.reference,
+        spacePhotos: normalized.spacePhotos,
+        goals: v.directive ? `${baseGoals}\n\n${v.directive}` : baseGoals,
+        sceneWallIds: catalog.wallIds,
+        sceneZoneNames: catalog.zoneNames,
+      })
+      const { after, changes } = applyPlanToScene(before, plan)
+      return {
+        before: toSceneGraph(before),
+        after: toSceneGraph(after),
+        changes: changes as RenovationChange[],
+        summary: plan.summary,
+        mode: 'live',
+        provider,
+        analysis,
+        variant: v.key,
+        label: v.label,
+      }
+    }),
+  )
+
+  const moderate = variants.find((v) => v.variant === 'moderate') ?? variants[0]
+  if (!moderate) throw new Error('failed to build renovation variants')
+  return { ...moderate, variants }
 }
